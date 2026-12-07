@@ -316,16 +316,29 @@ fetch('/api/version').then(r => r.json()).then(d => {
       const prueba = d.es_prueba
         ? ` <span class="lic-prueba-badge">PRUEBA</span>`
         : '';
-      banner.innerHTML = `
-        <span class="lic-ok-text">
-          <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>
-          Licencia activa${prueba}
-        </span>
-        <span class="lic-hw">
-          ID: <code title="${_licHardwareId}">${_licHardwareId.substring(0, 8)}…</code>
-          <button class="lic-copy-btn" onclick="copyHwId()" title="Copiar ID completo">${_ICO_COPY}</button>
-        </span>`;
-      banner.className = 'lic-banner lic-ok';
+      if (d.es_cache) {
+        banner.innerHTML = `
+          <span style="display:inline-flex;align-items:center;gap:.4rem">
+            ${_ICO_WARN_SM} Licencia activa (sin conexión)${prueba}
+          </span>
+          <span class="lic-hw" style="font-size:.8rem;opacity:.85">
+            ${d.mensaje || ''}
+            &nbsp;·&nbsp; ID: <code title="${_licHardwareId}">${_licHardwareId.substring(0, 8)}…</code>
+            <button class="lic-copy-btn" onclick="copyHwId()" title="Copiar ID completo">${_ICO_COPY}</button>
+          </span>`;
+        banner.className = 'lic-banner lic-warn';
+      } else {
+        banner.innerHTML = `
+          <span class="lic-ok-text">
+            <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>
+            Licencia activa${prueba}
+          </span>
+          <span class="lic-hw">
+            ID: <code title="${_licHardwareId}">${_licHardwareId.substring(0, 8)}…</code>
+            <button class="lic-copy-btn" onclick="copyHwId()" title="Copiar ID completo">${_ICO_COPY}</button>
+          </span>`;
+        banner.className = 'lic-banner lic-ok';
+      }
       banner.style.display = 'flex';
       appMain.style.display = 'block';
     } else {

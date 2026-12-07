@@ -17,7 +17,7 @@
 ; =============================================================================
 
 #define AppName      "Expediente Digital"
-#define AppVersion   "1.1.9"
+#define AppVersion   "1.2.2"
 #define AppPublisher "Sebastian Mogollon"
 #define AppExeName   "ExpedienteDigital.exe"
 ; GUID único — no cambiar entre versiones del mismo producto

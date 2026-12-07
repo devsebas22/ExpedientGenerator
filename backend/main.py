@@ -1258,6 +1258,39 @@ async def generar_expediente_endpoint(nombre: str, req: GenerarExpedienteRequest
     return {"task_id": task_id}
 
 
+_CACHE_GRACE_DAYS = 7
+
+
+def _license_cache_path() -> Path:
+    return _BASE / "license_cache.json"
+
+
+def _read_license_cache() -> dict:
+    try:
+        p = _license_cache_path()
+        if p.exists():
+            return json.loads(p.read_text(encoding="utf-8"))
+    except Exception:
+        pass
+    return {}
+
+
+def _write_license_cache(hardware_id: str, activa: bool) -> None:
+    try:
+        iso = datetime.now().strftime("%d/%m/%Y %H:%M")
+        _license_cache_path().write_text(
+            json.dumps({
+                "hardware_id":       hardware_id,
+                "activa":            activa,
+                "last_verified_at":  _time.time(),
+                "last_verified_iso": iso,
+            }, ensure_ascii=False, indent=2),
+            encoding="utf-8",
+        )
+    except Exception as exc:
+        logger.warning("[licencia] no se pudo guardar caché: %s", exc)
+
+
 @app.get("/api/licencia")
 async def licencia_status():
     hardware_id = _get_hardware_id()
@@ -1265,12 +1298,15 @@ async def licencia_status():
         resp = _requests.post(
             f"{_LICENSE_SERVER}/api/verificar",
             json={"hardware_id": hardware_id},
-            timeout=6,
+            timeout=15,
         )
         data = resp.json()
+        activa = data.get("activa", False)
+        _write_license_cache(hardware_id, activa)
         return {
             "hardware_id":        hardware_id,
-            "activa":             data.get("activa", False),
+            "activa":             activa,
+            "es_cache":           False,
             "es_prueba":          data.get("es_prueba", False),
             "mensaje":            data.get("mensaje", ""),
             "modelo_cobro":       data.get("modelo_cobro", "por_pagina"),
@@ -1280,10 +1316,44 @@ async def licencia_status():
             "precio_licencia_mes":data.get("precio_licencia_mes", 0),
             "precio_licencia_ano":data.get("precio_licencia_ano", 0),
         }
-    except Exception as e:
+    except Exception as exc:
+        logger.warning("[licencia] error al verificar con servidor: %s", exc)
+        cache = _read_license_cache()
+        if cache:
+            cached_activa      = cache.get("activa", False)
+            last_verified_at   = cache.get("last_verified_at", 0)
+            last_verified_iso  = cache.get("last_verified_iso", "fecha desconocida")
+            age_days           = (_time.time() - last_verified_at) / 86400
+
+            if cached_activa and age_days < _CACHE_GRACE_DAYS:
+                logger.info("[licencia] usando caché válido (%.1f días de antigüedad)", age_days)
+                return {
+                    "hardware_id": hardware_id,
+                    "activa":      True,
+                    "es_cache":    True,
+                    "es_prueba":   False,
+                    "mensaje":     f"Sin conexión — usando estado verificado el {last_verified_iso}",
+                }
+            elif not cached_activa:
+                return {
+                    "hardware_id": hardware_id,
+                    "activa":      False,
+                    "es_cache":    True,
+                    "es_prueba":   False,
+                    "mensaje":     "Sin conexión al servidor. La licencia no estaba activa en la última verificación.",
+                }
+            else:
+                return {
+                    "hardware_id": hardware_id,
+                    "activa":      False,
+                    "es_cache":    True,
+                    "es_prueba":   False,
+                    "mensaje":     f"Sin conexión. La verificación guardada (del {last_verified_iso}) tiene más de {_CACHE_GRACE_DAYS} días.",
+                }
         return {
             "hardware_id": hardware_id,
             "activa":      False,
+            "es_cache":    False,
             "es_prueba":   False,
             "mensaje":     "Sin conexión al servidor de licencias.",
         }
