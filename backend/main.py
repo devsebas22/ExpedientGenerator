@@ -64,7 +64,50 @@ def _read_version_actual() -> str:
     return "1.1.9"  # fallback para modo dev o primera ejecución
 
 
+def _get_machine_guid() -> str:
+    """
+    Lee el Machine GUID del registro de Windows.
+    Este valor es asignado por el instalador de Windows y es estable entre reinicios,
+    cambios de adaptadores de red, conexiones VPN y adaptadores virtuales de WSL/Docker.
+    Devuelve cadena vacía si no está disponible (Linux, macOS, error de permisos).
+    """
+    try:
+        import winreg
+        key = winreg.OpenKey(
+            winreg.HKEY_LOCAL_MACHINE,
+            r"SOFTWARE\Microsoft\Cryptography",
+        )
+        try:
+            value, _ = winreg.QueryValueEx(key, "MachineGuid")
+            return str(value).strip().lower()
+        finally:
+            winreg.CloseKey(key)
+    except Exception:
+        return ""
+
+
 def _get_hardware_id() -> str:
+    """
+    Identificador estable de hardware basado en el Machine GUID del registro de Windows.
+    Fallback a MAC address si el registro no está disponible (entorno de desarrollo Linux/macOS).
+    """
+    machine_guid = _get_machine_guid()
+    if machine_guid:
+        raw = f"{machine_guid}-{platform.system()}"
+    else:
+        # Fallback degradado: MAC-based (no determinístico en máquinas con múltiples adaptadores).
+        # Se usa solo en desarrollo (Linux/macOS) o si el registro no es accesible.
+        mac = ':'.join(['{:02x}'.format((uuid.getnode() >> e) & 0xff) for e in range(0, 48, 8)][::-1])
+        raw = f"{mac}-{platform.processor()}-{platform.system()}{platform.version()}"
+    return hashlib.sha256(raw.encode()).hexdigest()[:32]
+
+
+def _get_legacy_hardware_id() -> str:
+    """
+    Calcula el hardware_id con el método antiguo (MAC-based).
+    Solo se usa durante la migración para que el servidor de licencias pueda
+    reconocer máquinas que fueron registradas antes de la v1.2.3.
+    """
     mac = ':'.join(['{:02x}'.format((uuid.getnode() >> e) & 0xff) for e in range(0, 48, 8)][::-1])
     raw = f"{mac}-{platform.processor()}-{platform.system()}{platform.version()}"
     return hashlib.sha256(raw.encode()).hexdigest()[:32]
@@ -1293,16 +1336,24 @@ def _write_license_cache(hardware_id: str, activa: bool) -> None:
 
 @app.get("/api/licencia")
 async def licencia_status():
-    hardware_id = _get_hardware_id()
+    hardware_id        = _get_hardware_id()
+    legacy_hardware_id = _get_legacy_hardware_id()
     try:
         resp = _requests.post(
             f"{_LICENSE_SERVER}/api/verificar",
-            json={"hardware_id": hardware_id},
+            json={
+                "hardware_id":        hardware_id,
+                "legacy_hardware_id": legacy_hardware_id,
+            },
             timeout=15,
         )
         data = resp.json()
         activa = data.get("activa", False)
         _write_license_cache(hardware_id, activa)
+        logger.info(
+            "[licencia] verificado — activa=%s  hw=%s  legacy_hw=%s",
+            activa, hardware_id, legacy_hardware_id,
+        )
         return {
             "hardware_id":        hardware_id,
             "activa":             activa,
@@ -1357,3 +1408,19 @@ async def licencia_status():
             "es_prueba":   False,
             "mensaje":     "Sin conexión al servidor de licencias.",
         }
+
+
+@app.get("/api/hardware-info")
+async def hardware_info():
+    """
+    Devuelve los identificadores de hardware de esta máquina.
+    Útil durante la migración de licencias para que los usuarios puedan
+    enviar su nuevo hardware_id sin necesidad de que la activación falle primero.
+    """
+    machine_guid = _get_machine_guid()
+    return {
+        "hardware_id":        _get_hardware_id(),
+        "legacy_hardware_id": _get_legacy_hardware_id(),
+        "machine_guid_found": bool(machine_guid),
+        "id_method":          "machine_guid" if machine_guid else "mac_fallback",
+    }
